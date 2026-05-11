@@ -1,0 +1,13 @@
+{
+  "pipeline": "bm25_rag",
+  "n_examples": 100,
+  "latency_mean_ms": 2.3622090099979687,
+  "latency_p50_ms": 2.277285500099424,
+  "latency_p95_ms": 3.048386350008059,
+  "latency_by_type": {
+    "comparative": 2.563951066667869,
+    "multi_hop": 2.6112851428414223,
+    "factual": 2.1322610250194884,
+    "unanswerable": 2.107621399954951
+  }
+}

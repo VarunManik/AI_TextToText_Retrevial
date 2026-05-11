@@ -1,0 +1,24 @@
+[build-system]
+requires = ["setuptools>=68", "wheel"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "cognitive-rag"
+version = "1.0.0"
+description = "Cognitive RAG: Query Decomposition, Multi-Agent Debate, and Self-Reflective Refinement for Grounded Question Answering."
+readme = "README.md"
+requires-python = ">=3.10"
+authors = [
+  { name = "Sahil Vanjara" },
+  { name = "Varun Manik" },
+  { name = "Nitya Modupalli" },
+  { name = "Divyakumar Gajera" }
+]
+license = { text = "MIT" }
+
+[tool.setuptools.packages.find]
+where = ["src"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+addopts = "-q"

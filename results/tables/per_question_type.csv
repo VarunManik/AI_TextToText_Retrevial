@@ -1,0 +1,16 @@
+pipeline,question_type,lex_sem_f1,n
+standalone_llm,comparative,0.023453946728929885,15
+standalone_llm,multi_hop,0.02169874529341741,35
+standalone_llm,factual,0.02617732959550908,40
+bm25_rag,comparative,0.17050001407309304,15
+bm25_rag,multi_hop,0.08249102429856991,35
+bm25_rag,factual,0.2775585618688427,40
+dense_rag,comparative,0.1748114851876239,15
+dense_rag,multi_hop,0.08874880213203284,35
+dense_rag,factual,0.2796368282284563,40
+enhanced_rag,comparative,0.1748114851876239,15
+enhanced_rag,multi_hop,0.08950836072391972,35
+enhanced_rag,factual,0.2811004955566685,40
+cognitive_rag,comparative,0.17356772742867077,15
+cognitive_rag,multi_hop,0.09232493252771984,35
+cognitive_rag,factual,0.26488648020724315,40

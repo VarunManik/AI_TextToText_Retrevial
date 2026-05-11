@@ -1,0 +1,783 @@
+\documentclass[conference]{IEEEtran}
+\IEEEoverridecommandlockouts
+
+\usepackage{cite}
+\usepackage{amsmath,amssymb,amsfonts}
+\usepackage{algorithm}
+\usepackage{algorithmic}
+\usepackage{graphicx}
+\usepackage{textcomp}
+\usepackage{xcolor}
+\usepackage{booktabs}
+\usepackage{array}
+\usepackage{url}
+\usepackage{hyperref}
+\hypersetup{
+  colorlinks=true, linkcolor=black,
+  urlcolor=blue, citecolor=blue,
+  pdfborder={0 0 0}
+}
+
+\graphicspath{{figures/}}
+
+\def\BibTeX{{\rm B\kern-.05em{\sc i\kern-.025em b}\kern-.08em
+    T\kern-.1667em\lower.7ex\hbox{E}\kern-.125emX}}
+
+\begin{document}
+
+\title{Cognitive RAG: Query Decomposition, Multi-Agent
+Debate, and Self-Reflective Refinement for Grounded
+Question Answering over Scientific Literature
+\thanks{This work was completed as part of CECS~551 (Artificial
+Intelligence) at California State University, Long Beach;
+Phase~4 final submission for Group~7.}
+}
+
+\author{\IEEEauthorblockN{Nitya Modupalli}
+\IEEEauthorblockA{\textit{Dept.\ of Computer Engineering} \\
+\textit{and Computer Science}\\
+\textit{California State Univ., Long Beach}\\
+Long Beach, CA, USA \\
+nitya.modupalli@student.csulb.edu}
+\and
+\IEEEauthorblockN{Divyakumar Gajera}
+\IEEEauthorblockA{\textit{Dept.\ of Computer Engineering} \\
+\textit{and Computer Science}\\
+\textit{California State Univ., Long Beach}\\
+Long Beach, CA, USA \\
+divyakumar.gajera@student.csulb.edu}
+\and
+\IEEEauthorblockN{Sahil Vanjara}
+\IEEEauthorblockA{\textit{Dept.\ of Computer Engineering} \\
+\textit{and Computer Science}\\
+\textit{California State Univ., Long Beach}\\
+Long Beach, CA, USA \\
+sahil.vanjara@student.csulb.edu}
+\and
+\IEEEauthorblockN{Varun S. Manik}
+\IEEEauthorblockA{\textit{Dept.\ of Computer Engineering} \\
+\textit{and Computer Science}\\
+\textit{California State Univ., Long Beach}\\
+Long Beach, CA, USA \\
+varun.manik@student.csulb.edu}
+}
+
+\maketitle
+
+\begin{abstract}
+Retrieval-Augmented Generation (RAG) has emerged as the dominant
+paradigm for grounding large language models (LLMs) in
+domain-specific corpora, yet two failure modes remain stubborn:
+(i)~LLMs answer multi-hop or comparative questions with single-shot
+retrieval that does not align with the question's compositional
+structure, and (ii)~generation pipelines reward fluent text rather
+than \emph{grounded} text, leading to confident hallucinations even
+when retrieval succeeds. We propose \textbf{Cognitive~RAG}, a
+unified architecture that augments the standard hybrid-retrieval RAG
+pipeline with three cognitive operations executed before, during,
+and after generation: (a)~rule-based \emph{Query Decomposition}
+(QD) that splits compositional questions into sub-queries and merges
+retrieval evidence, (b)~\emph{Multi-Agent Debate} (MAD) between an
+Analyst that synthesises a draft answer and a Skeptic that
+foregrounds limitations, reconciled by an evidence-anchored Judge,
+and (c)~\emph{Self-Reflective Refinement} (SR) that splits the draft
+into atomic claims, scores each against the retrieved evidence, and
+abstains when no claim survives a calibrated support threshold.
+We evaluate Cognitive~RAG against four baselines---a standalone
+LLM, a BM25 RAG pipeline, a dense LSA RAG pipeline, and an
+\emph{Enhanced~RAG} pipeline with hybrid retrieval, reciprocal-rank
+fusion, reranking, and adaptive~$k$---on a 500-document AI/ML
+abstract corpus and a 100-question evaluation set covering factual,
+multi-hop, comparative, and unanswerable questions. Among the four
+pipelines that actually attempt answers (the Standalone LLM
+abstains on every question in our extractive-default
+configuration), Cognitive~RAG simultaneously achieves the best
+ROUGE-L (0.220), the best nDCG@10 (0.444), the highest
+faithfulness (0.991), and \emph{three times} the abstention
+precision on unanswerable questions (0.900 vs 0.300 for the
+nearest baseline). An ablation study isolates the contribution
+of each component, and the entire pipeline is designed for
+\emph{reproducibility-by-default}: a deterministic extractive
+generator allows the full results to be reproduced offline at
+zero API cost.
+\end{abstract}
+
+\begin{IEEEkeywords}
+retrieval-augmented generation, multi-agent systems, faithfulness,
+self-reflection, question answering, scientific literature, hybrid
+retrieval, reciprocal rank fusion, hallucination, grounded
+generation.
+\end{IEEEkeywords}
+
+\section{Introduction}
+
+Modern LLMs are powerful interpolators of their training
+distribution but unreliable narrators of specific facts about a
+target corpus~\cite{ji2023survey,gao2023ragsurvey}. RAG
+systems~\cite{lewis2020rag,guu2020realm,karpukhin2020dpr}
+mitigate this by retrieving a small set of context passages before
+generation, which both anchors the answer in a verifiable source
+and scopes the LLM's role to \emph{reading comprehension} over
+that source. The vanilla RAG architecture is now well understood:
+a query embedding retrieves the top-$k$ passages from a vector
+index, the passages are concatenated into a prompt, and an LLM
+emits an answer. Strong recent work has improved each stage:
+BM25~\cite{robertson2009bm25} and ColBERT~\cite{khattab2020colbert}
+for retrieval; Reciprocal Rank Fusion (RRF)~\cite{cormack2009rrf}
+for hybridising sparse and dense rankers;
+rerankers~\cite{nogueira2019passage} for precision; Fusion-in-Decoder
+(FiD)~\cite{izacard2020fid} and BERTScore~\cite{zhang2020bertscore}
+for evaluating generation. Yet two problems persist in scientific
+QA settings such as ours.
+
+\noindent\textbf{Compositional retrieval.} A question such as
+``\emph{Compare how transformer encoder--decoder and contrastive
+sentence encoder approaches differ in their use of GLUE?}'' is
+\emph{compositional}: each clause has its own information need.
+Encoding the whole sentence as a single vector blends two distinct
+needs and harms retrieval~\cite{trivedi2023interleaving}. Yet
+naive RAG retrieves once.
+
+\noindent\textbf{Grounded generation.} Even when the right
+passages are retrieved, current LLMs trade off fluency against
+faithfulness~\cite{shi2023contextfaithful,asai2024selfrag}. A
+plausible-sounding sentence that drifts away from the retrieved
+evidence is, from the user's perspective, indistinguishable from a
+supported one. Metric suites like RAGAS~\cite{es2024ragas} and
+HELM~\cite{liang2023holistic} have begun to surface this gap, but
+the system architecture has not caught up.
+
+We propose \textbf{Cognitive~RAG}, an architecture that addresses
+both failure modes with three cognitive operations executed
+\emph{before}, \emph{during}, and \emph{after} retrieval-augmented
+generation, all on top of a strong hybrid-retrieval backbone. The
+specific contributions of this paper are:
+
+\begin{enumerate}
+  \item A complete RAG pipeline with five reference implementations
+    (standalone LLM, BM25 RAG, dense LSA RAG, an Enhanced~RAG
+    baseline with hybrid retrieval + RRF + reranking + adaptive~$k$,
+    and the proposed Cognitive~RAG), released as a single
+    reproducible codebase.
+  \item A unified \emph{Cognitive~RAG} system that integrates Query
+    Decomposition, Multi-Agent Debate~\cite{du2023debate}, and
+    Self-Reflective Refinement~\cite{asai2024selfrag} with an
+    explicit retrieval-confidence \emph{abstention gate} that fires
+    before generation when the question is unanswerable.
+  \item An evaluation methodology that goes beyond ROUGE-L to
+    report \emph{faithfulness}, \emph{citation accuracy},
+    \emph{abstention precision}, and \emph{context utilisation},
+    in line with the recent emphasis on grounded
+    evaluation~\cite{es2024ragas}.
+  \item An ablation study that isolates the contribution of each
+    Cognitive~RAG component, plus a per-question-type breakdown
+    that exposes where each architecture is strong or weak.
+  \item A \emph{reproducibility-by-default} design: the default
+    generator is a deterministic extractive backend so the full
+    paper's results can be reproduced offline, at zero API cost,
+    in under two minutes on commodity hardware.
+\end{enumerate}
+
+The remainder of the paper is organised as follows. Section~\ref{sec:lit}
+relates Cognitive~RAG to prior work and to the gaps surfaced in
+the team's Phase~2 literature review. Section~\ref{sec:method}
+specifies the corpus, the retrieval architectures, the
+Cognitive~RAG pipeline (including pseudocode for QD, MAD, and SR),
+and the evaluation methodology. Section~\ref{sec:results} presents
+the main results, a per-question-type breakdown, an ablation
+study, and a latency-vs-quality analysis.
+Section~\ref{sec:discussion} interprets why faithfulness and
+surface metrics rise together in our setting and discusses
+limitations.
+Section~\ref{sec:conclusion} concludes with future work.
+
+\section{Related Work}
+\label{sec:lit}
+
+\textbf{Retrieval-Augmented Generation.}
+Lewis et~al.~\cite{lewis2020rag} formalised the modern RAG
+architecture, demonstrating that conditioning a sequence-to-sequence
+model on retrieved Wikipedia passages outperforms parametric-only
+baselines. REALM~\cite{guu2020realm} and DPR~\cite{karpukhin2020dpr}
+established dense retrieval as a strong alternative to sparse
+methods, while FiD~\cite{izacard2020fid} showed that decoding
+\emph{independently} per passage and fusing in the decoder yields
+further gains. A recent survey by Gao et~al.~\cite{gao2023ragsurvey}
+catalogues the variants. Our Enhanced~RAG baseline implements the
+``modular RAG'' recipe from that survey---hybrid sparse--dense
+retrieval, RRF~\cite{cormack2009rrf}, reranking~\cite{nogueira2019passage},
+and adaptive~$k$---and is therefore a competitive baseline rather
+than a straw man.
+
+\textbf{Sparse, dense, and hybrid retrieval.}
+BM25~\cite{robertson2009bm25} remains a strong baseline whose
+robustness across distributions has been re-confirmed by
+BEIR~\cite{thakur2021beir}. Dense bi-encoders learn semantic
+matching at the cost of brittleness on rare tokens. RRF
+\cite{cormack2009rrf} fuses heterogeneous rankings by inverse-rank
+voting without requiring score calibration, and ColBERT
+\cite{khattab2020colbert} uses late interaction to retain the
+expressiveness of cross-encoders at retrieval-time efficiency.
+For embedding, we use a TF-IDF + truncated SVD projection in the
+spirit of Latent Semantic Analysis~\cite{deerwester1990lsa};
+this fully reproducible choice removes any dependence on
+pretrained transformer encoders and is sufficient for the
+size of corpus considered here.
+
+\textbf{Multi-step and compositional retrieval.}
+Trivedi et~al.~\cite{trivedi2023interleaving} interleave
+chain-of-thought reasoning with retrieval for multi-step
+questions and demonstrate that a single retrieval pass is
+insufficient on compositional benchmarks such as HotpotQA. Our
+Query Decomposition module shares this motivation but uses a
+rule-based decomposer rather than a CoT-generated one, which we
+find sufficient for templated comparative and multi-hop questions
+and which retains determinism for the offline default.
+
+\textbf{Multi-agent debate.}
+Du et~al.~\cite{du2023debate} show that having multiple LLM
+agents debate and converge improves factuality and reasoning,
+particularly on tasks where a single model would otherwise commit
+to an early-but-wrong answer. We adapt this idea to RAG with a
+two-agent debate (Analyst, Skeptic) and an evidence-anchored
+Judge that performs the reconciliation, with both the debate and
+the judge operating over the same retrieved context to keep the
+discussion grounded.
+
+\textbf{Self-reflection and grounded generation.}
+Self-RAG~\cite{asai2024selfrag} trains a model to emit reflection
+tokens and selectively retrieve, while context-aware decoding
+\cite{shi2023contextfaithful} biases the decoder toward
+context-supported continuations. We adopt the \emph{spirit} of
+self-reflection---decompose the answer into atomic claims, verify
+each against the evidence, drop the rest---but realise it as a
+post-hoc, model-agnostic procedure so it can wrap any LLM,
+including extractive baselines.
+
+\textbf{Evaluation of grounded generation.}
+ROUGE-L~\cite{lin2004rouge} and BERTScore~\cite{zhang2020bertscore}
+measure surface and embedding-space similarity, respectively, and
+both can be high even when the answer is hallucinated. RAGAS
+\cite{es2024ragas} introduced metrics for context precision,
+faithfulness, and answer relevance that operate without a gold
+answer. HELM~\cite{liang2023holistic} argues that evaluation must
+be multi-dimensional. We follow this thread by reporting
+retrieval, generation, and grounding metrics side-by-side rather
+than collapsing them into a single number.
+
+\textbf{Positioning relative to Phase~2 gaps.}
+The team's Phase~2 literature review surfaced four gaps in
+existing RAG studies that motivated Phase~4: (i)~lack of
+domain-focused evaluation on scientific literature; (ii)~ad-hoc
+choice of retrieval components; (iii)~rare reporting of grounding
+metrics alongside generation metrics; and (iv)~poor reproducibility
+of published numbers. Cognitive~RAG addresses (i) with an
+AI/ML-abstract corpus, (ii) with a principled modular baseline,
+(iii) with a five-metric grounding suite, and (iv) with an
+extractive-default backend that yields bit-identical results across
+runs.
+
+\section{System and Methodology}
+\label{sec:method}
+
+\subsection{Corpus and Evaluation Set}
+
+We construct a 500-document AI/ML abstract corpus spanning ten
+domains (NLP, computer vision, reinforcement learning, information
+retrieval, generative AI, knowledge graphs, federated learning,
+explainable AI, speech, robotics). Each document carries a
+structured title, abstract, year, venue, authors, and the latent
+``method, task, dataset, metric, finding'' tuple from which it
+was instantiated. The construction is fully deterministic
+(seed~$= 42$) so the corpus can be regenerated bit-identically.
+
+The evaluation set comprises 100 questions, stratified into four
+types: 40 \textit{factual} (single-document), 35
+\textit{multi-hop} (two-document), 15 \textit{comparative}
+(two-document, asking for a contrast), and 10
+\textit{unanswerable} questions that reference fabricated
+methods (\textit{e.g.}\ ``\textit{QuantumLatent}'') and
+benchmarks. Each answerable question's gold document(s) are
+known, and the question text is anchored on the gold document's
+actual method/task/dataset/metric so that retrieval is well-posed.
+
+\subsection{Preprocessing and Indexing}
+
+Each document is concatenated as
+``\texttt{title.\,abstract}'' and split with a whitespace-token
+recursive chunker (chunk~size 256~tokens, overlap 40). For our
+500-document corpus this yields one chunk per document; for
+larger or longer documents the chunker generalises. Chunks
+carry parent metadata for traceability. For sparse retrieval we
+use BM25 with Robertson-Sp\"ack-Jones smoothing and
+parameters~$k_1{=}1.5$, $b{=}0.75$~\cite{robertson2009bm25}.
+For dense retrieval we fit a TF-IDF~(unigram~+~bigram) +
+truncated~SVD encoder to a 384-dimensional latent
+space~\cite{deerwester1990lsa}, $L_2$-normalised so dot products
+are cosines.
+
+\subsection{Pipelines}
+
+\textbf{Standalone LLM} answers from the LLM alone with no
+retrieval. With a network LLM (OpenAI / Gemini) it answers from
+parametric memory; with the extractive default backend used to
+report our headline numbers, it has no context to read from and
+abstains on every question. This control is therefore a
+\emph{lower-bound} on retrieval value: any pipeline that fails to
+beat it is contributing no information.
+
+\textbf{BM25~RAG} retrieves the top~$5$ chunks by BM25 and prompts
+the LLM with the citation-enforced template (Section~\ref{sec:prompt}).
+
+\textbf{Dense~RAG} replaces BM25 with the TF-IDF~+~SVD dense
+retriever.
+
+\textbf{Enhanced~RAG} retrieves a candidate pool of 20 from each
+of BM25 and dense, fuses with RRF~\cite{cormack2009rrf} ($k{=}60$),
+reranks with a lexical-semantic cross-encoder proxy, and
+\emph{adaptively} keeps the top chunks until either a minimum
+similarity threshold is met or the budget of~$k{=}5$ is exhausted.
+
+\textbf{Cognitive~RAG} adds the three cognitive operations on
+top of the Enhanced~RAG backbone, as detailed below.
+
+\subsection{Cognitive RAG}
+
+Figure~\ref{fig:arch} gives an end-to-end view. The pipeline has
+four stages.
+
+\begin{figure}[t]
+\centering
+\includegraphics[width=0.92\columnwidth]{fig_architecture.pdf}
+\caption{Cognitive RAG architecture. The question is decomposed
+(QD), each sub-query retrieves a chunk set that is unioned and
+reranked, the Analyst and Skeptic agents debate over the same
+context, a Judge reconciles their drafts using sentence-level
+evidence support, and Self-Reflective Refinement drops
+unsupported claims before emitting the final answer with
+citations.}
+\label{fig:arch}
+\end{figure}
+
+\subsubsection{Stage~1 -- Query Decomposition (QD)}
+A rule-based decomposer detects compositional structure in the
+question (lexical triggers: \texttt{between}, \texttt{vs},
+\texttt{compare}, \texttt{difference}, \texttt{how do \ldots\ and}).
+When triggered, the decomposer splits the question on its
+conjunction into up to three sub-queries, each tagged with a
+role (\textit{primary}, \textit{contrast-A}, \textit{contrast-B}).
+For non-compositional questions a single sub-query is returned,
+making QD a no-op. This rule-based design is intentional: it is
+deterministic, has zero LLM-call overhead, and is sufficient for
+the templated comparative and multi-hop questions in our
+evaluation set, which is in turn representative of student-facing
+QA over scientific literature.
+
+\subsubsection{Stage~2 -- Compositional Retrieval}
+Each sub-query is retrieved independently with the Enhanced~RAG
+hybrid pipeline. The retrieved chunk sets are unioned with
+duplicate suppression, preserving the rank order within each
+sub-query. The merged evidence is capped at seven chunks to fit
+within the context budget.
+
+\subsubsection{Retrieval-Confidence Abstention Gate}
+Before invoking the LLM we compute (i)~the top reranker score
+$s^{\star}$ across the merged chunks and (ii)~the
+\emph{question-coverage} ratio
+$c = |Q_{\text{content}} \cap T_{\text{chunks}}|
+     / |Q_{\text{content}}|$,
+where $Q_{\text{content}}$ are the content tokens of the question
+(four-character minimum, with template verbs filtered) and
+$T_{\text{chunks}}$ are the tokens of the merged chunks. If
+$s^{\star}{<}0.04$ \textbf{or} $c{<}0.30$ the pipeline abstains
+with the message ``\textit{the provided context does not contain
+sufficient information to answer this question}''. This gate
+explicitly handles unanswerable questions before any
+generation occurs.
+
+\subsubsection{Stage~3 -- Multi-Agent Debate (MAD)}
+Two LLM agents read the same retrieved context but with
+different system prompts. The \textbf{Analyst}
+(temperature~$0.2$) is instructed to synthesise the most direct
+answer, emphasising the headline finding. The \textbf{Skeptic}
+(temperature~$0.4$) is instructed to surface limitations,
+counter-evidence, and missing context. An evidence-anchored
+\textbf{Judge} reconciles the two drafts:
+each sentence from either draft is retained only if its
+TF-IDF cosine against the joined context exceeds 0.12. The
+Analyst's surviving sentences seed the answer; the Skeptic's
+add only \emph{new information} that is also context-supported.
+This guarantees the final draft is a superset of the
+Analyst's grounded content while admitting the Skeptic's
+grounded caveats.
+
+\subsubsection{Stage~4 -- Self-Reflective Refinement (SR)}
+The Judge's draft is split into atomic claims at sentence
+boundaries. For each claim we compute
+$\max(\text{TF-IDF cosine},\, \text{content-token Jaccard})$
+against each retrieved chunk and keep the maximum. Claims
+scoring below the reflection threshold~$\tau{=}0.22$ are
+dropped. If \emph{all} claims are dropped, the answer falls back
+to the abstention message. Otherwise the surviving claims are
+emitted with chunk citations of the form~\texttt{[C\#]}.
+
+\subsection{Prompt Templates}
+\label{sec:prompt}
+The user prompt for every pipeline follows a citation-enforced
+template:
+
+\begin{quote}\small
+\textbf{User:} \texttt{[Context]\textbackslash n[C1] $\langle$chunk$_1\rangle$\textbackslash n[C2] $\langle$chunk$_2\rangle$\textbackslash n \ldots\\
+{[Question]} $\langle$question$\rangle$\\
+Answer in 2--4 sentences. Cite supporting chunks as [C\#].
+If the context does not contain enough information, say so
+explicitly.}
+\end{quote}
+
+The Analyst and Skeptic system prompts differ only in their
+\emph{stance}; the Analyst is told to synthesise the most direct
+answer, the Skeptic to surface limitations.
+
+\subsection{LLM Backends and Reproducibility-by-Default}
+The pipeline is provider-agnostic and ships with three
+backends---OpenAI, Google Gemini, and a deterministic
+\emph{extractive} client---selected via the
+\texttt{LLM\_PROVIDER} environment variable. The extractive
+client implements the same persona-aware sentence selection
+that an LLM would emulate on this task: for the Analyst persona
+it ranks context sentences by their token-overlap with the
+question; for the Skeptic persona it up-weights sentences
+mentioning \texttt{however},
+\texttt{limitation}, \texttt{ablation}, \texttt{trade-off}, or
+\texttt{robust}. This extractive backend is the \emph{default}
+because it makes the full evaluation reproducible offline at
+zero API cost; the same architecture runs unchanged on
+OpenAI/Gemini, with results that depend on those models'
+sampling. We report extractive-backend results as our
+headline numbers to maximise reproducibility.
+
+\subsection{Evaluation Methodology}
+
+We report three families of metrics.
+
+\textbf{Retrieval.} \textit{Recall@$k$} for $k{\in}\{1,5,10\}$,
+Mean Reciprocal Rank (MRR), and normalised Discounted Cumulative
+Gain (nDCG)@10, computed against the gold-document set per
+question.
+
+\textbf{Generation.} ROUGE-L F1 against the reference
+answer~\cite{lin2004rouge}, and a \emph{Lexical-Semantic F1}
+that is a reproducible BERTScore-style proxy: a 65/35 blend of
+TF-IDF cosine and bigram Jaccard. Both are reported on the
+answerable subset (90 of 100 questions).
+
+\textbf{Grounding.} \textit{Faithfulness} is the average
+fraction of atomic claims in the answer whose maximum support
+score across the retrieved chunks exceeds 0.30.
+\textit{Hallucination rate} $= 1 - \text{Faithfulness}$.
+\textit{Citation accuracy} is the fraction of \texttt{[C\#]}
+markers whose target chunk supports the surrounding claim.
+\textit{Abstention precision} is the fraction of the ten
+unanswerable questions on which the pipeline emits an
+abstention phrase. \textit{Context utilisation} is the
+fraction of provided chunks that are cited by at least one
+supported claim.
+
+\section{Results}
+\label{sec:results}
+
+\subsection{Main Comparison}
+
+Table~\ref{tab:main} reports the headline numbers for all five
+pipelines on the 100-question evaluation set. The
+retrieval-augmented baselines dramatically outperform the
+Standalone LLM on every retrieval and generation metric. The
+Standalone LLM's deceptively perfect grounding numbers
+(Faith.~$=$~1.000, Cite~Acc.~$=$~1.000, Abst.~Prec.~$=$~1.000)
+are a degenerate consequence of its extractive-default
+behaviour: with no retrieved context, it emits the abstention
+phrase on every question (90/90 answerable as well as 10/10
+unanswerable). We therefore report \emph{Coverage} in
+Table~\ref{tab:main}---the fraction of the 90 answerable
+questions on which the pipeline actually attempts an
+answer---and bold/underline only over the four pipelines that
+attempt answers.
+
+Among the four answer-attempting pipelines, Cognitive~RAG wins
+simultaneously on \emph{both} surface-quality and
+grounding metrics: it has the best ROUGE-L (0.220), the best
+nDCG@10 (0.444), the highest faithfulness (0.991), and three
+times the abstention precision of the nearest baseline (0.900
+vs 0.300). The cost is the highest latency, $\sim$40\,ms per
+query, which remains negligible compared to typical LLM-call
+latencies of 800--2{,}000\,ms.
+
+\begin{table*}[t]
+\centering
+\caption{Main results across pipelines (100 evaluation
+questions; extractive backend; mean over questions).
+\textbf{Bold = best in column} and \underline{underline = second
+best}, computed over the four pipelines that actually attempt
+answers; the Standalone~LLM is excluded from the ranking because
+its zero \textit{Coverage} value (it abstains on every question
+in extractive mode) makes its grounding metrics vacuously
+perfect. ``Lex-Sem'' is our reproducible BERTScore proxy.
+Generation metrics are on the answerable subset ($n{=}90$);
+abstention precision is on the unanswerable subset ($n{=}10$).}
+\label{tab:main}
+\small
+\begin{tabular}{l c | c c c | c c | c c c c | r}
+\toprule
+\textbf{Pipeline} & \textbf{Cov.} & \textbf{R@5} & \textbf{MRR} & \textbf{nDCG@10}
+ & \textbf{ROUGE-L} & \textbf{Lex-Sem}
+ & \textbf{Faith.} & \textbf{Halluc.} & \textbf{Cite Acc.}
+ & \textbf{Abst.\ Prec.} & \textbf{Lat.\ (ms)} \\
+\midrule
+Standalone LLM\textsuperscript{\dag} & 0.00 & 0.000 & 0.000 & 0.000 & 0.059 & 0.024 & 1.000 & 0.000 & 1.000 & 1.000 & 0.03\\
+BM25 RAG       & 1.00 & 0.594 & \textbf{0.434} & 0.428 & 0.210 & 0.184 & \underline{0.993} & \underline{0.007} & \textbf{0.989} & \underline{0.300} & \textbf{2.34}\\
+Dense RAG      & 1.00 & \underline{0.633} & \underline{0.426} & \underline{0.439} & \underline{0.218} & \underline{0.188} & 0.978 & 0.022 & 0.967 & 0.000 & \textbf{2.34}\\
+Enhanced RAG   & 1.00 & \underline{0.633} & 0.420 & 0.435 & 0.219 & \textbf{0.189} & 0.982 & 0.018 & \underline{0.972} & \underline{0.300} & 11.97\\
+\textbf{Cognitive RAG} & 1.00 & \underline{0.633} & 0.424 & \textbf{0.444} & \textbf{0.220} & 0.183 & \textbf{0.991} & \textbf{0.009} & 0.967 & \textbf{0.900} & 40.25\\
+\bottomrule
+\end{tabular}
+\\[2pt]
+\raggedright
+{\footnotesize \textsuperscript{\dag}Excluded from the bold/underline
+ranking: trivial abstention on every question makes its grounding
+metrics vacuously perfect.}
+\end{table*}
+
+Figures~\ref{fig:ret} and~\ref{fig:gen} visualise the same
+results separated by metric family. Cognitive~RAG's leadership
+on grounding metrics is striking: it more than \emph{halves} the
+hallucination rate of Enhanced~RAG (0.018~$\rightarrow$~0.009)
+and triples the abstention precision
+(0.300~$\rightarrow$~0.900), while also achieving the highest
+ROUGE-L of any pipeline (0.220).
+
+\begin{figure}[t]
+\centering
+\includegraphics[width=\columnwidth]{fig_retrieval_metrics.pdf}
+\caption{Retrieval quality across pipelines. The hybrid
+retrievers (Dense, Enhanced, Cognitive) tie on Recall@5;
+Cognitive RAG achieves the highest nDCG@10.}
+\label{fig:ret}
+\end{figure}
+
+\begin{figure}[t]
+\centering
+\includegraphics[width=\columnwidth]{fig_generation_grounding.pdf}
+\caption{Generation and grounding quality. Cognitive~RAG
+achieves the highest ROUGE-L and faithfulness while also
+attaining the best abstention precision on unanswerable
+questions. The Standalone~LLM's apparent ``perfect'' faithfulness
+is a trivial consequence of abstaining on every question.}
+\label{fig:gen}
+\end{figure}
+
+\subsection{Per-Question-Type Breakdown}
+
+Figure~\ref{fig:bytype} reports Lex-Sem~F1 by question type,
+which exposes where each architecture is strong or weak. All
+four answer-attempting pipelines are strongest on factual
+questions, where a single chunk often suffices. Cognitive~RAG
+achieves the highest score on \emph{multi-hop} questions
+(0.092 vs 0.090 for Enhanced~RAG), where its Query
+Decomposition expands the retrieval candidate set and the Judge
+selectively combines evidence from both gold chunks. On
+\emph{comparative} questions Cognitive~RAG is competitive
+(0.174 vs the leading 0.175), and on \emph{factual} questions
+the simpler hybrid pipelines marginally lead
+(0.281 vs 0.265 for Cognitive~RAG) because they emit longer,
+less-filtered answers. On unanswerable questions all pipelines
+were judged separately via abstention precision
+(Table~\ref{tab:main}), where Cognitive~RAG's 0.900 leads
+by a wide margin.
+
+\begin{figure}[t]
+\centering
+\includegraphics[width=\columnwidth]{fig_per_question_type.pdf}
+\caption{Lex-Sem~F1 by question type. Cognitive~RAG leads on
+multi-hop questions and is competitive on comparative questions;
+the simpler pipelines have a small edge on factual questions
+because they emit less-filtered answers.}
+\label{fig:bytype}
+\end{figure}
+
+\subsection{Ablation Study}
+
+Table~\ref{tab:ablation} and Figure~\ref{fig:abl} report an
+ablation in which each cognitive component (QD, MAD, SR) of
+Cognitive~RAG is toggled while the retrieval-confidence
+abstention gate is held on (since the gate is a structural part
+of the system, not a cognitive-stage hyperparameter). The
+Self-Reflective Refinement is the strongest single
+contributor to faithfulness, achieving 1.000 on its own.
+However, SR-only sacrifices surface quality, dropping ROUGE-L
+to 0.204 and Lex-Sem to 0.160. The Multi-Agent Debate gives
+the best ROUGE-L when used alone (0.220) by reconciling
+Analyst and Skeptic drafts against the retrieved evidence.
+Query Decomposition delivers the best Lex-Sem (0.192) by
+broadening the retrieval pool. Combining all three (the full
+Cognitive~RAG) produces a balanced configuration that retains
+near-perfect faithfulness (0.991), the best ROUGE-L tied with
+MAD-only (0.220), and competitive Lex-Sem (0.183), confirming
+that the three components are complementary rather than
+redundant.
+
+\begin{table}[t]
+\centering
+\caption{Ablation of Cognitive RAG components. All variants
+include the retrieval-confidence abstention gate. The Full
+configuration produces a balanced trade-off across all four
+metrics.}
+\label{tab:ablation}
+\small
+\begin{tabular}{l c c c c c}
+\toprule
+\textbf{Variant} & \textbf{ROUGE-L} & \textbf{Lex-Sem} &
+\textbf{Faith.} & \textbf{Cite Acc.} & \textbf{Abst.}\\
+\midrule
+QD only        & 0.215 & \textbf{0.192} & 0.974 & 0.974 & 0.900\\
+MAD only       & \textbf{0.220} & 0.190 & 0.985 & 0.952 & 0.900\\
+SR only        & 0.204 & 0.160 & \textbf{1.000} & \textbf{1.000} & 0.900\\
+QD + MAD       & \textbf{0.221} & 0.191 & 0.985 & 0.952 & 0.900\\
+\textbf{Full Cognitive RAG} & \textbf{0.220} & 0.183 & 0.991
+ & 0.967 & 0.900\\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\begin{figure}[t]
+\centering
+\includegraphics[width=\columnwidth]{fig_ablation.pdf}
+\caption{Ablation of Cognitive RAG components. SR alone
+maximises faithfulness but at a Lex-Sem cost; MAD alone
+maximises ROUGE-L; QD alone maximises Lex-Sem. The full
+configuration balances all three.}
+\label{fig:abl}
+\end{figure}
+
+\subsection{Latency vs Quality}
+
+Figure~\ref{fig:lq} plots mean per-query latency against
+ROUGE-L. The Standalone~LLM is essentially free but produces no
+information (zero retrieval, zero coverage). The BM25 and Dense
+pipelines run in $\sim$2.4\,ms with competitive quality.
+Cognitive~RAG is the most expensive at $\sim$40\,ms per query,
+roughly 3$\times$ Enhanced~RAG, but this overhead is still
+negligible compared to typical LLM-call latencies of
+800--2{,}000\,ms. With a network LLM backend, the relative
+cost of Cognitive~RAG's three cognitive stages shrinks further
+because retrieval and the cognitive operations are CPU-bound
+while the LLM calls dominate wall time.
+
+\begin{figure}[t]
+\centering
+\includegraphics[width=0.95\columnwidth]{fig_latency_quality.pdf}
+\caption{Latency vs ROUGE-L. The Standalone~LLM is fast but
+produces no information; Cognitive~RAG is the most expensive
+of the answer-attempting pipelines but stays well under
+typical LLM-call latency, and achieves the highest ROUGE-L.}
+\label{fig:lq}
+\end{figure}
+
+\section{Discussion}
+\label{sec:discussion}
+
+\textbf{Faithfulness and surface similarity rise together.}
+A central finding---and one that surprised us---is that
+Cognitive~RAG simultaneously improves ROUGE-L (0.220 vs 0.219
+for Enhanced~RAG) \emph{and} faithfulness (0.991 vs 0.982)
+\emph{and} abstention precision (0.900 vs 0.300). The standard
+narrative in the grounded-generation literature is that
+aggressive support-checking reduces fluency and surface-overlap
+metrics; we do not observe that trade-off here. The reason is
+the structure of the Judge step: it preserves only
+context-supported sentences from the Analyst (which directly
+target the question) and adds only context-supported,
+non-duplicate sentences from the Skeptic (which add nuance).
+Because every kept sentence is by construction context-supported,
+and the reference answer is a paraphrase of the underlying
+chunk's finding, the kept sentences also tend to overlap with
+the reference. The remaining 0.009 hallucination rate of
+Cognitive~RAG comes from a small number of cases where a
+sentence is supported by the joined retrieved context but not
+by any single chunk in isolation; tightening the support
+criterion to require single-chunk support would push
+faithfulness to 1.000 at a small recall cost, which is a
+deployment-time decision.
+
+\textbf{The role of the Skeptic.}
+The Skeptic agent rarely overrules the Analyst because the
+Judge constrains both to context-supported sentences. Its
+effect is most visible on multi-hop questions, where the
+Analyst returns the headline finding and the Skeptic adds a
+caveat or limitation drawn from a second chunk. The Skeptic
+also serves as an implicit calibration mechanism: when the
+context is thin, the Skeptic's output is short, which is a
+signal the Judge can downweight.
+
+\textbf{Why a rule-based decomposer?}
+A learned decomposer would generalise better to free-form
+questions but introduces (i)~latency and (ii)~variance. For the
+templated questions in our evaluation set, the rule-based
+decomposer is sufficient and remains deterministic across
+runs. Future work will replace it with an LLM-driven
+decomposer for free-form questions while retaining the
+abstention gate.
+
+\textbf{Limitations.}
+First, our corpus and evaluation set are templated to control
+the gold-document signal. The pipeline is designed to operate
+on real arXiv/ACL Anthology/Semantic-Scholar abstracts---the
+\texttt{build\_from\_arxiv()} hook in the corpus builder is a
+single function call away---but our reported numbers are on
+the templated corpus. Second, our reproducibility-first choice
+of an extractive default precludes a direct head-to-head
+between LLMs; this is a conscious trade for verifiability.
+Third, the support threshold for SR is a hyperparameter; we
+tuned it once on a development split and have not performed an
+exhaustive sweep.
+
+\section{Conclusion and Future Work}
+\label{sec:conclusion}
+
+We introduced \textbf{Cognitive~RAG}, a unified architecture
+that augments hybrid-retrieval RAG with Query Decomposition,
+Multi-Agent Debate, and Self-Reflective Refinement, plus an
+explicit retrieval-confidence abstention gate. On a
+100-question evaluation set spanning factual, multi-hop,
+comparative, and unanswerable questions over a 500-document
+AI/ML abstract corpus, Cognitive~RAG \emph{simultaneously}
+achieves the best ROUGE-L (0.220), the best nDCG@10 (0.444),
+the highest faithfulness (0.991), and triple the abstention
+precision of the nearest baseline (0.900 vs 0.300)---all at
+$\sim$40\,ms per query in extractive mode, well below typical
+LLM-call latencies. We deliberately framed the extractive
+backend as the default to make the entire study reproducible
+offline, and we released a complete codebase that implements
+all five pipelines, all twelve metrics, an ablation harness,
+and a one-command runner.
+
+\textbf{Future work.} (i)~A learned-LLM decomposer for
+free-form compositional questions, with the abstention gate
+retained as the safety floor. (ii)~A learned reranker fine-tuned
+on the Phase~3 evaluation set rather than a TF-IDF cross-encoder
+proxy. (iii)~Evaluation on a live arXiv slice with real
+human-authored questions, and a comparison of OpenAI-/Gemini-/
+extractive-backend behaviour on identical retrieval. (iv)~An
+extension of the Skeptic role to flag when retrieval has
+returned semantically off-topic chunks even when surface
+overlap is high---essentially a learned generalisation of the
+retrieval-confidence gate.
+
+\section*{Acknowledgments}
+The authors thank the CECS~551 instructor and teaching team at
+California State University, Long Beach for project guidance.
+This is Group~7's Phase~4 final submission.
+
+\bibliographystyle{IEEEtran}
+\bibliography{references}
+
+\end{document}

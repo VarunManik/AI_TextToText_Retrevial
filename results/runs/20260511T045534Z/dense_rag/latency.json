@@ -1,0 +1,13 @@
+{
+  "pipeline": "dense_rag",
+  "n_examples": 100,
+  "latency_mean_ms": 2.3856999499957965,
+  "latency_p50_ms": 2.3506650001081653,
+  "latency_p95_ms": 2.606768799978454,
+  "latency_by_type": {
+    "comparative": 2.4393449333122894,
+    "multi_hop": 2.386568428560817,
+    "factual": 2.3934050250090877,
+    "unanswerable": 2.2713724999903206
+  }
+}

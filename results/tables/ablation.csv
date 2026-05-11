@@ -1,0 +1,6 @@
+variant,qd,mad,sr,rouge_l_f1,lex_sem_f1,faithfulness,hallucination_rate,citation_accuracy,abstention_precision
+QD only,1,0,0,0.2148,0.1916,0.9741,0.0259,0.9741,0.9
+MAD only,0,1,0,0.2195,0.1904,0.9852,0.0148,0.9519,0.9
+SR only,0,0,1,0.2039,0.1604,1.0,0.0,1.0,0.9
+QD + MAD,1,1,0,0.2208,0.1906,0.9852,0.0148,0.9519,0.9
+QD + MAD + SR,1,1,1,0.22,0.1826,0.9907,0.0093,0.9667,0.9

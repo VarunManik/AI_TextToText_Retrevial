@@ -1,0 +1,20 @@
+.env
+__pycache__/
+*.pyc
+*.pyo
+.Python
+.venv/
+venv/
+.pytest_cache/
+.mypy_cache/
+.idea/
+.vscode/
+*.egg-info/
+build/
+dist/
+.DS_Store
+# Generated artefacts are reproducible — keep small CSV tables but ignore
+# heavyweight indices and intermediate caches.
+results/runs/cache/
+*.faiss
+*.index

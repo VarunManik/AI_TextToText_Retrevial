@@ -1,0 +1,13 @@
+{
+  "pipeline": "cognitive_rag",
+  "n_examples": 100,
+  "latency_mean_ms": 38.07357982000667,
+  "latency_p50_ms": 29.628893499989317,
+  "latency_p95_ms": 57.49950030007085,
+  "latency_by_type": {
+    "comparative": 52.608924666643965,
+    "multi_hop": 48.115280942887956,
+    "factual": 27.602582799988795,
+    "unanswerable": 23.008596700037742
+  }
+}

@@ -1,0 +1,6 @@
+pipeline,recall_at_1,recall_at_3,recall_at_5,recall_at_10,precision_at_5,mrr,ndcg_at_10,n_examples,rouge_l_f1,lex_sem_f1,exact_match,faithfulness,hallucination_rate,citation_accuracy,abstention_precision,context_utilisation,n_answerable,n_unanswerable,latency_mean_ms,latency_p95_ms
+standalone_llm,0.0,0.0,0.0,0.0,0.0,0.0,0.0,90,0.0585,0.024,0.0,1.0,0.0,1.0,1.0,0.0,90,10,0.03,0.06
+bm25_rag,0.1833,0.4389,0.5944,0.5944,0.1667,0.4337,0.4275,90,0.21,0.1839,0.0,0.9926,0.0074,0.9889,0.3,0.3244,90,10,2.36,3.05
+dense_rag,0.15,0.4833,0.6333,0.6333,0.1756,0.4259,0.4391,90,0.2184,0.1879,0.0,0.9778,0.0222,0.9667,0.0,0.32,90,10,2.39,2.61
+enhanced_rag,0.15,0.45,0.6333,0.6333,0.1756,0.4202,0.4346,90,0.2187,0.1889,0.0,0.9815,0.0185,0.9722,0.3,0.3178,90,10,12.48,14.24
+cognitive_rag,0.15,0.45,0.6333,0.6556,0.1756,0.4239,0.444,90,0.22,0.1826,0.0,0.9907,0.0093,0.9667,0.9,0.1976,90,10,38.07,57.5
