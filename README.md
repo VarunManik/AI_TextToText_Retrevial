@@ -59,11 +59,6 @@ python scripts/run_all.py
 
 Outputs land under `results/` and `paper/figures/`.
 
-To regenerate the PDF paper:
-
-```bash
-cd paper && pdflatex main.tex && bibtex main && pdflatex main.tex && pdflatex main.tex
-```
 
 ---
 
@@ -236,7 +231,7 @@ metrics.
 
 ## Citation
 
-If you build on this work, please cite the Phase 4 paper:
+If you build on this work, please cite it:
 
 ```bibtex
 @misc{group7_cognitive_rag_2026,
